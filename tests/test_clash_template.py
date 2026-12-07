@@ -1,13 +1,14 @@
 """Render the Clash subscription template and assert both flavors.
 
 The template is rendered with plain Jinja2 instead of Ansible's templar: the
-Ansible-specific ``to_json`` filter, ``move_first`` plugin filter, and
+Ansible-specific ``to_json``, ``regex_replace``, and ``move_first`` filters and
 ``lookup('ansible.builtin.file', ...)`` call are stubbed with matching
 behavior, so the test runs without inventories or secrets. ``clash_tailnet``
 selects the flavor the same way the playbook's two render tasks do.
 """
 
 import json
+import re
 import unittest
 from pathlib import Path
 from typing import Any
@@ -21,8 +22,6 @@ PROXY_HOSTNAMES = ["bwh", "jp1", "sg1"]
 PROXY_HOSTS = {"bwh": "203.0.113.1", "jp1": "203.0.113.2", "sg1": "203.0.113.3"}
 PROXY_PORTS = {"bwh": 8443, "jp1": 443, "sg1": 8443}
 PROXY_TAILNET_IPS = {"bwh": "100.64.0.11", "jp1": "100.64.0.12", "sg1": "100.64.0.13"}
-CU_TAILNET_IP = "100.64.0.14"
-CU_SOCKS_PORT = 10800
 PROXY_VLESS_CREDENTIALS = {
     host: {"uuid": f"uuid-{host}", "reality_public_key": f"pub-{host}", "reality_short_id": f"sid-{host}"}
     for host in PROXY_HOSTNAMES
@@ -46,6 +45,7 @@ def render_config(**extra_vars: Any) -> dict[str, Any]:
         keep_trailing_newline=True,
     )
     env.filters["to_json"] = lambda value: json.dumps(value)
+    env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement, value)
     env.filters["move_first"] = lambda items, value: [value] + [item for item in items if item != value]
     env.globals["lookup"] = lambda plugin, path: EXTEND_RULES
 
@@ -54,11 +54,9 @@ def render_config(**extra_vars: Any) -> dict[str, Any]:
         "proxy_hosts": PROXY_HOSTS,
         "proxy_ports": PROXY_PORTS,
         "proxy_tailnet_ips": PROXY_TAILNET_IPS,
-        "hostvars": {"cu": {"tailnet_ip": CU_TAILNET_IP}},
-        "cityu_print_socks_port": CU_SOCKS_PORT,
         "proxy_vless_credentials": PROXY_VLESS_CREDENTIALS,
-        "proxy_ai_hostname": "sg1",
-        "proxy_proxy_hostname": "sg1",
+        "proxy_ai_hostname": "jp1",
+        "proxy_proxy_hostname": "jp1",
         "proxy_reality_server_name": "panel.myl.moe",
         "clash_tailnet_domain": TAILNET_DOMAIN,
         "clash_tailscale_hostname": TAILNET_HOSTNAME,
@@ -80,8 +78,8 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertEqual(
             {p["name"] for p in self.config["proxies"]},
             set(PROXY_HOSTNAMES)
-            | {f"{host}-tailnet" for host in PROXY_HOSTNAMES}
-            | {"cu-tailnet", "TAILNET"},
+            | {f"{host}-ts" for host in PROXY_HOSTNAMES}
+            | {"TAILNET"},
         )
 
     def test_vless_proxies_unchanged(self):
@@ -94,7 +92,7 @@ class TailscaleOutboundTest(unittest.TestCase):
     def test_tailnet_vless_variants(self):
         by_name = {p["name"]: p for p in self.config["proxies"]}
         for host in PROXY_HOSTNAMES:
-            proxy = by_name[f"{host}-tailnet"]
+            proxy = by_name[f"{host}-ts"]
             self.assertEqual(proxy["type"], "vless")
             self.assertEqual(proxy["server"], PROXY_TAILNET_IPS[host])
             self.assertEqual(proxy["port"], PROXY_PORTS[host])
@@ -113,20 +111,6 @@ class TailscaleOutboundTest(unittest.TestCase):
             self.assertEqual(public["server"], PROXY_HOSTS[host])
             self.assertNotIn("dialer-proxy", public)
 
-    def test_cu_tailnet_node(self):
-        by_name = {p["name"]: p for p in self.config["proxies"]}
-        self.assertEqual(
-            by_name["cu-tailnet"],
-            {
-                "name": "cu-tailnet",
-                "type": "socks5",
-                "server": CU_TAILNET_IP,
-                "port": CU_SOCKS_PORT,
-                "udp": False,
-                "dialer-proxy": "TAILNET",
-            },
-        )
-
     def test_tailscale_outbound(self):
         by_name = {p["name"]: p for p in self.config["proxies"]}
         tailscale = by_name["TAILNET"]
@@ -142,23 +126,17 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertEqual(by_name["TAILNET"]["auth-key"], "tskey-auth-demo")
 
     def test_proxy_groups(self):
-        proxy_names = {p["name"] for p in self.config["proxies"]}
-        group_names = {g["name"] for g in self.config["proxy-groups"]}
-        by_name = {g["name"]: g for g in self.config["proxy-groups"]}
-        # Every group member must resolve to a proxy or another group; a
-        # dangling reference breaks the whole subscription.
-        valid = proxy_names | group_names | {"DIRECT"}
-        for group in self.config["proxy-groups"]:
-            for member in group["proxies"]:
-                self.assertIn(member, valid, group["name"])
-        # Campus egress stays selectable from the cn group.
-        self.assertIn("cu-tailnet", by_name["cn"]["proxies"])
-        # The underlay selector must never route through TAILNET itself or
-        # the *-tailnet nodes: they dial through TAILNET and would loop.
-        underlay = by_name["ts-underlay"]["proxies"]
-        self.assertNotIn("TAILNET", underlay)
-        for member in underlay:
-            self.assertFalse(member.endswith("-tailnet"), member)
+        self.assertEqual(
+            [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
+            [
+                ("proxy", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
+                ("ai", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
+                ("cn", ["DIRECT", "bwh", "jp1", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
+                ("ts-underlay", ["DIRECT", "bwh", "jp1", "sg1"]),
+                ("bochk", ["cn", "DIRECT", "proxy"]),
+                ("米游社", ["proxy", "DIRECT", "cn"]),
+            ],
+        )
 
     def test_dns(self):
         dns = self.config["dns"]
@@ -204,7 +182,8 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertIn("DOMAIN,extend2.example,proxy", rules)
         self.assertIn("GEOIP,private,DIRECT,no-resolve", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
-        self.assertEqual(rules[-1], "MATCH,default")
+        self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
+        self.assertEqual(rules[-1], "MATCH,DIRECT")
 
     def test_ai_rules(self):
         rules = self.config["rules"]
@@ -219,7 +198,7 @@ class TailscaleOutboundTest(unittest.TestCase):
         # sit between GEOSITE,cn and GEOIP,CN (domain match is the precise
         # signal, ASN ranges only catch leftover egress IPs).
         for ai_rule in ai_rules:
-            self.assertLess(rules.index(ai_rule), rules.index("MATCH,default"))
+            self.assertLess(rules.index(ai_rule), rules.index("MATCH,DIRECT"))
         for ai_rule in domain_ai:
             self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,cn"))
         for ai_rule in asn_ai:
@@ -248,14 +227,16 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertNotIn("TAILNET", [p["name"] for p in self.config["proxies"]])
 
     def test_proxy_groups(self):
-        proxy_names = {p["name"] for p in self.config["proxies"]}
-        group_names = {g["name"] for g in self.config["proxy-groups"]}
-        # Flavor isolation: the plain subscription has no underlay selector.
-        self.assertNotIn("ts-underlay", group_names)
-        valid = proxy_names | group_names | {"DIRECT"}
-        for group in self.config["proxy-groups"]:
-            for member in group["proxies"]:
-                self.assertIn(member, valid, group["name"])
+        self.assertEqual(
+            [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
+            [
+                ("proxy", ["jp1", "DIRECT", "bwh", "sg1"]),
+                ("ai", ["jp1", "DIRECT", "bwh", "sg1"]),
+                ("cn", ["DIRECT", "bwh", "jp1", "sg1"]),
+                ("bochk", ["cn", "DIRECT", "proxy"]),
+                ("米游社", ["proxy", "DIRECT", "cn"]),
+            ],
+        )
 
     def test_dns(self):
         dns = self.config["dns"]
@@ -278,7 +259,19 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertFalse(any("TAILNET" in rule for rule in rules))
         self.assertIn("GEOSITE,private,DIRECT", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
-        self.assertEqual(rules[-1], "MATCH,default")
+        self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
+        self.assertEqual(rules[-1], "MATCH,DIRECT")
+
+    def test_rules_editor_targets_exist_in_both_flavors(self):
+        compose = TEMPLATE_PATH.parent.parent / "mylnet-proxy-rules" / "compose.yaml.j2"
+        environment = yaml.safe_load(compose.read_text())["services"]["mylnet-proxy-rules"]["environment"]
+        targets = next(entry for entry in environment if entry.startswith("MYLNET_TARGETS="))
+        plain_groups = {group["name"] for group in self.config["proxy-groups"]}
+        tailnet_groups = {group["name"] for group in render_config()["proxy-groups"]}
+        self.assertEqual(
+            set(targets.split("=", 1)[1].split(",")),
+            (plain_groups & tailnet_groups) | {"DIRECT", "REJECT", "REJECT-DROP", "PASS"},
+        )
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@ proxy_reality_server_name: panel.myl.moe
 proxy_reality_dest: panel.myl.moe:443
 proxy_reality_fallback_bytes_per_second: 10240 # 10 KiB/s
 
-proxy_ai_hostname: sg1
-proxy_proxy_hostname: sg1
+proxy_ai_hostname: jp1
+proxy_proxy_hostname: jp1
 
 # MagicDNS suffix of the tailnet exposed through the TAILNET outbound in the
 # Clash subscription, and the hostname the tsnet client registers as.

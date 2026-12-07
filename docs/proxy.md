@@ -22,26 +22,23 @@ The template renders twice, selected by the `clash_tailnet` variable:
 
 ## What the subscription adds
 
-The tailnet wiring lives in `playbooks/templates/proxy/clash.yaml.j2` with
-comments: the `TAILNET` tsnet outbound (identity persisted in its
-`state-dir` inside FlClash's private storage), the `<host>-tailnet` and
-`cu-tailnet` nodes dialed through it, the DNS policy, and the tailnet
-rules. Two behavioral facts the template alone does not settle:
+The Tailnet flavor adds the `TAILNET` outbound, DNS policy, and routing rules.
+The `bwh-ts`, `jp1-ts`, and `sg1-ts` nodes reach their VPS through `TAILNET`.
+You can select these nodes in `cn`, `proxy`, or `ai`.
+FlClash stores the `TAILNET` identity in its private `state-dir`.
 
 - The tailnet flavor requires a core with the wildcard proxydialer fix
   ([mihomo#3142](https://github.com/MetaCubeX/mihomo/issues/3142)); the
   phone runs the myl7 self-build fork with the fix. The TAILNET outbound
-  carries `dialer-proxy: ts-underlay`, and stock cores drop all tailnet
-  traffic with that set, so stock-core devices must use the plain flavor.
+  uses `ts-underlay` to connect. Its options in order are `DIRECT`, `bwh`,
+  `jp1`, and `sg1`. Use the plain flavor on devices with a stock core.
 - Bare short names (`http://sg1:50015`) are NOT supported: neither mihomo
   (no search-domains option) nor the tailscale outbound expands DNS search
   domains, so use the full `*.tailnet-d39d.ts.net` names.
 
 ## Requirements
 
-- Plain flavor: FlClash >= 0.8.93 (bundled mihomo core has tailscale
-  support). The `<host>-tailnet` nodes work on these stock cores: their
-  `dialer-proxy: TAILNET` is a TCP-only chain.
+- Plain flavor: FlClash >= 0.8.93.
 - Tailnet flavor: additionally the fixed-core build (mihomo#3142), see
   above.
 
@@ -109,9 +106,9 @@ outbound, e.g. `... --> TAILNET[domain]` or `... --> DIRECT`.
 
 | Test | Expected |
 |---|---|
-| Ordinary CN website | `DIRECT` via `cn`, unchanged |
-| Ordinary foreign website | `proxy` group, unchanged |
-| AI website | `ai` group, unchanged |
+| Ordinary CN website | `cn`, with `DIRECT` as the default |
+| Unmatched website | `DIRECT` |
+| AI website | `ai`, with `jp1` as the default |
 | `http://100.69.54.3/` (cu by tailnet IP) | loads, outbound `TAILNET` |
 | `http://cu.tailnet-d39d.ts.net/` | loads, outbound `TAILNET` |
 | UDP echo to cu (below) | echoed, outbound `TAILNET`, `[UDP]` in the log |
@@ -119,9 +116,8 @@ outbound, e.g. `... --> TAILNET[domain]` or `... --> DIRECT`.
 | FlClash restart | tailnet still reachable, no re-login |
 | Wi-Fi <-> mobile data switch | tailnet recovers within ~a minute |
 | Tailscale unavailable | ordinary proxy traffic still works |
-| Select `sg1-tailnet` in `proxy` | traffic flows, log shows the vless over `TAILNET` |
-| Select `cu-tailnet` in `cn` | campus sites load, egress IP is CityU's |
-| Switch ts-underlay to a VLESS node | tailnet still reachable on the fixed core |
+| Select `sg1-ts` in `proxy` | traffic flows over VLESS through `TAILNET` |
+| Switch `ts-underlay` to a VLESS node | tailnet still reachable on the fixed core |
 
 For the UDP row, an echo server on `cu` port 35353/udp (started for the
 acceptance run, auto-expires after 24h):

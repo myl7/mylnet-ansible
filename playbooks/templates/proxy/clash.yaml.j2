@@ -1,5 +1,5 @@
 # clash_tailnet selects the flavor. true renders the tailnet subscription
-# (TAILNET outbound, *-tailnet nodes, tailnet DNS policy and rules) for
+# (TAILNET outbound, *-ts nodes, tailnet DNS policy and rules) for
 # FlClash-class clients that carry the tailnet inside the subscription;
 # false renders the plain subscription for clients with native tailscale
 # or no tailnet at all.
@@ -132,10 +132,10 @@ proxies:
 
 {% if clash_tailnet %}
 {% for proxy_host in proxy_hostnames %}
-  # {{ proxy_host }}-tailnet: the same VLESS service, dialed through the
+  # {{ proxy_host }}-ts: the same VLESS service, dialed through the
   # TAILNET outbound (dialer-proxy) at its tailnet address. Works wherever
   # the tailnet is reachable, also when the public endpoint is not.
-  - name: {{ (proxy_host ~ '-tailnet') | to_json }}
+  - name: {{ (proxy_host ~ '-ts') | to_json }}
     type: vless
     server: {{ proxy_tailnet_ips[proxy_host] | to_json }}
     port: {{ proxy_ports[proxy_host] }}
@@ -155,16 +155,6 @@ proxies:
     smux:
       enabled: false
 {% endfor %}
-
-  # cu-tailnet: cu runs no VLESS service. Its SOCKS at the cityu-print
-  # transport port (no auth) egresses on the CityU campus network, also
-  # dialed through the TAILNET outbound.
-  - name: cu-tailnet
-    type: socks5
-    server: {{ hostvars['cu'].tailnet_ip | to_json }}
-    port: {{ cityu_print_socks_port }}
-    udp: false
-    dialer-proxy: TAILNET
 
   # TAILNET keeps its identity in state-dir. The optional
   # clash_tailscale_auth_key secret (secrets.yaml) enables a headless first
@@ -187,57 +177,42 @@ proxies:
     ip-version: ipv4-prefer
 {% endif %}
 
+{% set public_egress = ['DIRECT'] + proxy_hostnames %}
+{% set egress = public_egress %}
+{% if clash_tailnet %}
+{% set egress = public_egress + (proxy_hostnames | map('regex_replace', '$', '-ts') | list) %}
+{% endif %}
+{% set app_egress = ['DIRECT', 'cn', 'proxy'] %}
 proxy-groups:
-  - name: default
+{% for group, default_node in [('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname), ('cn', 'DIRECT')] %}
+  - name: {{ group }}
     type: select
     proxies:
-      - DIRECT
-      - proxy
-  - name: proxy
-    type: select
-    proxies:
-{% for proxy_host in proxy_hostnames | move_first(proxy_proxy_hostname) %}
-      - {{ proxy_host | to_json }}
+{% for node in egress | move_first(default_node) %}
+      - {{ node | to_json }}
 {% endfor %}
-{% if clash_tailnet %}
-{% for proxy_host in proxy_hostnames %}
-      - {{ (proxy_host ~ '-tailnet') | to_json }}
 {% endfor %}
-      - cu-tailnet
-{% endif %}
-      - DIRECT
-  - name: cn
-    type: select
-    proxies:
-      - DIRECT
-{% for proxy_host in proxy_hostnames %}
-      - {{ proxy_host | to_json }}
-{% endfor %}
-{% if clash_tailnet %}
-      - cu-tailnet
-{% endif %}
-  - name: ai
-    type: select
-    proxies:
-{# AI requires stable IPs, so we do not use the proxy group #}
-{% for proxy_host in proxy_hostnames | move_first(proxy_ai_hostname) %}
-      - {{ proxy_host | to_json }}
-{% endfor %}
-      - DIRECT
 
 {% if clash_tailnet %}
   # Underlay selection for the TAILNET outbound: control plane, DERP and
   # WireGuard traffic, dialed through dialer-proxy (needs a core with the
-  # wildcard proxydialer fix, mihomo#3142). The *-tailnet nodes dial
-  # through TAILNET and would loop; they must never join this group.
+  # wildcard proxydialer fix, mihomo#3142). The *-ts nodes already
+  # use TAILNET, so including them here would create a loop.
   - name: ts-underlay
     type: select
     proxies:
-      - DIRECT
-{% for proxy_host in proxy_hostnames %}
-      - {{ proxy_host | to_json }}
+{% for node in public_egress %}
+      - {{ node | to_json }}
 {% endfor %}
 {% endif %}
+{% for group, default_group in [('bochk', 'cn'), ('米游社', 'proxy')] %}
+  - name: {{ group }}
+    type: select
+    proxies:
+{% for node in app_egress | move_first(default_group) %}
+      - {{ node | to_json }}
+{% endfor %}
+{% endfor %}
 
 {% set openai_asns = [401518, 401864] %}{# OpenAI #}
 {% set anthropic_asns = [399358] %}{# Anthropic #}
@@ -269,9 +244,15 @@ rules:
   - GEOIP,private,DIRECT,no-resolve
   - DOMAIN-SUFFIX,ts.net,DIRECT
 
+  - DOMAIN-SUFFIX,bochk.com,bochk
+  - DOMAIN-SUFFIX,miyoushe.com,米游社
+  - DOMAIN-SUFFIX,mihoyo.com,米游社
+  - DOMAIN-SUFFIX,mhystatic.com,米游社
+  - DOMAIN-SUFFIX,mhyurl.cn,米游社
+
   - RULE-SET,anti-ad,REJECT
 
-  - DOMAIN,downloads.claude.ai,default
+  - DOMAIN,downloads.claude.ai,DIRECT
   - DOMAIN-KEYWORD,claude,ai
   - DOMAIN-KEYWORD,anthropic,ai
   - DOMAIN-KEYWORD,chatgpt,ai
@@ -344,4 +325,4 @@ rules:
 {% endfor %}
 
   - GEOIP,CN,cn
-  - MATCH,default
+  - MATCH,DIRECT

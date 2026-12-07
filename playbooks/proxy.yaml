@@ -293,13 +293,13 @@
         fail_msg: "Set clash_tailnet_domain and clash_tailscale_hostname in inventories/group_vars/proxy.yaml"
         quiet: true
 
-    - name: Check tailnet_ip for proxy hosts and cu
+    - name: Check tailnet_ip for each proxy host
       ansible.builtin.assert:
         that:
           - hostvars[item].tailnet_ip is defined
         fail_msg: "Set tailnet_ip for {{ item }} in inventories/hosts.toml"
         quiet: true
-      loop: "{{ proxy_hostnames + ['cu'] }}"
+      loop: "{{ proxy_hostnames }}"
 
     - name: Check ansible_host for each proxy host
       ansible.builtin.assert:
