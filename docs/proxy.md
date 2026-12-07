@@ -24,7 +24,7 @@ The template renders twice, selected by the `clash_tailnet` variable:
 
 The Tailnet flavor adds the `TAILNET` outbound, DNS policy, and routing rules.
 The `bwh-ts`, `jp1-ts`, and `sg1-ts` nodes reach their VPS through `TAILNET`.
-You can select these nodes in `cn`, `proxy`, or `ai`.
+You can select these nodes in `default`, `proxy`, or `ai`.
 FlClash stores the `TAILNET` identity in its private `state-dir`.
 
 - The tailnet flavor requires a core with the wildcard proxydialer fix
@@ -106,7 +106,7 @@ outbound, e.g. `... --> TAILNET[domain]` or `... --> DIRECT`.
 
 | Test | Expected |
 |---|---|
-| Ordinary CN website | `cn`, with `DIRECT` as the default |
+| Ordinary CN website | `DIRECT` |
 | Unmatched website | `DIRECT` |
 | AI website | `ai`, with `jp1` as the default |
 | `http://100.69.54.3/` (cu by tailnet IP) | loads, outbound `TAILNET` |

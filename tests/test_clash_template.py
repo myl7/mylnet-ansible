@@ -129,12 +129,12 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertEqual(
             [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
             [
+                ("default", ["DIRECT", "bwh", "jp1", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
                 ("proxy", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
                 ("ai", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
-                ("cn", ["DIRECT", "bwh", "jp1", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
                 ("ts-underlay", ["DIRECT", "bwh", "jp1", "sg1"]),
-                ("bochk", ["cn", "DIRECT", "proxy"]),
-                ("米游社", ["proxy", "DIRECT", "cn"]),
+                ("bochk", ["DIRECT", "default", "proxy", "ai"]),
+                ("米游社", ["proxy", "DIRECT", "default", "ai"]),
             ],
         )
 
@@ -200,9 +200,10 @@ class TailscaleOutboundTest(unittest.TestCase):
         for ai_rule in ai_rules:
             self.assertLess(rules.index(ai_rule), rules.index("MATCH,DIRECT"))
         for ai_rule in domain_ai:
-            self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,cn"))
+            self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,DIRECT"))
         for ai_rule in asn_ai:
-            self.assertLess(rules.index(ai_rule), rules.index("GEOIP,CN,cn"))
+            self.assertLess(rules.index("GEOSITE,cn,DIRECT"), rules.index(ai_rule))
+            self.assertLess(rules.index(ai_rule), rules.index("GEOIP,CN,DIRECT"))
 
 
 class PlainFlavorTest(unittest.TestCase):
@@ -230,11 +231,11 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertEqual(
             [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
             [
+                ("default", ["DIRECT", "bwh", "jp1", "sg1"]),
                 ("proxy", ["jp1", "DIRECT", "bwh", "sg1"]),
                 ("ai", ["jp1", "DIRECT", "bwh", "sg1"]),
-                ("cn", ["DIRECT", "bwh", "jp1", "sg1"]),
-                ("bochk", ["cn", "DIRECT", "proxy"]),
-                ("米游社", ["proxy", "DIRECT", "cn"]),
+                ("bochk", ["DIRECT", "default", "proxy", "ai"]),
+                ("米游社", ["proxy", "DIRECT", "default", "ai"]),
             ],
         )
 
@@ -260,6 +261,8 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertIn("GEOSITE,private,DIRECT", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
         self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
+        self.assertIn("GEOSITE,cn,DIRECT", rules)
+        self.assertIn("GEOIP,CN,DIRECT", rules)
         self.assertEqual(rules[-1], "MATCH,DIRECT")
 
     def test_rules_editor_targets_exist_in_both_flavors(self):

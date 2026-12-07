@@ -1,8 +1,3 @@
-# clash_tailnet selects the flavor. true renders the tailnet subscription
-# (TAILNET outbound, *-ts nodes, tailnet DNS policy and rules) for
-# FlClash-class clients that carry the tailnet inside the subscription;
-# false renders the plain subscription for clients with native tailscale
-# or no tailnet at all.
 log-level: info
 mixed-port: 7890
 allow-lan: false
@@ -16,9 +11,7 @@ sniffer:
   enable: true
   parse-pure-ip: true
   force-dns-mapping: true
-  # Dial the sniffed domain, not the client-resolved destination: behind
-  # poisoned resolvers the destination IP is garbage, so the outbound
-  # (ai group remotes) must re-resolve the domain itself.
+  # Resolve the sniffed domain at the egress to avoid using a poisoned client DNS result.
   override-destination: true
   sniff:
     HTTP:
@@ -28,19 +21,15 @@ sniffer:
     TLS:
       ports:
         - 443
-    # QUIC carries no hostname without sniffing, so H3 flows (the Cloudflare
-    # challenge iframe rides H3) would fall through every domain rule to
-    # MATCH and leak the client IP next to the sniffed ai egress.
+    # HTTP/3 challenge requests can fall through to DIRECT without QUIC sniffing.
     QUIC:
       ports:
         - 443
   skip-domain:
-    # Apple push uses long-lived connections.
-    # Sniffing and rewriting will break the push connection.
+    # Rewriting the destination can break long-lived Apple Push connections.
     - +.push.apple.com
   skip-dst-address:
-    # Telegram: Their MTProto uses non-standard TLS without a proper SNI.
-    # Sniffing will only yield wrong domains or disrupt the connection.
+    # Telegram MTProto traffic lacks reliable SNI for sniffing.
     - 91.105.192.0/23
     - 91.108.4.0/22
     - 91.108.8.0/21
@@ -132,9 +121,6 @@ proxies:
 
 {% if clash_tailnet %}
 {% for proxy_host in proxy_hostnames %}
-  # {{ proxy_host }}-ts: the same VLESS service, dialed through the
-  # TAILNET outbound (dialer-proxy) at its tailnet address. Works wherever
-  # the tailnet is reachable, also when the public endpoint is not.
   - name: {{ (proxy_host ~ '-ts') | to_json }}
     type: vless
     server: {{ proxy_tailnet_ips[proxy_host] | to_json }}
@@ -156,13 +142,6 @@ proxies:
       enabled: false
 {% endfor %}
 
-  # TAILNET keeps its identity in state-dir. The optional
-  # clash_tailscale_auth_key secret (secrets.yaml) enables a headless first
-  # login: deploy with the key, log in once, remove the key.
-  # dialer-proxy routes the tailnet control plane through ts-underlay. The
-  # phone runs a fixed core (mihomo#3142 wildcard proxydialer fix); stock
-  # cores drop tailnet traffic with this set, so only the fixed-core build
-  # may consume this flavor.
   - name: TAILNET
     type: tailscale
     hostname: {{ clash_tailscale_hostname | to_json }}
@@ -170,6 +149,7 @@ proxies:
     auth-key: {{ clash_tailscale_auth_key | to_json }}
 {% endif %}
     state-dir: ./tailscale
+    # This dialer requires the wildcard proxydialer fix from mihomo#3142.
     dialer-proxy: ts-underlay
     ephemeral: false
     udp: true
@@ -182,9 +162,9 @@ proxies:
 {% if clash_tailnet %}
 {% set egress = public_egress + (proxy_hostnames | map('regex_replace', '$', '-ts') | list) %}
 {% endif %}
-{% set app_egress = ['DIRECT', 'cn', 'proxy'] %}
+{% set app_egress = ['DIRECT', 'default', 'proxy', 'ai'] %}
 proxy-groups:
-{% for group, default_node in [('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname), ('cn', 'DIRECT')] %}
+{% for group, default_node in [('default', 'DIRECT'), ('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname)] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -194,10 +174,7 @@ proxy-groups:
 {% endfor %}
 
 {% if clash_tailnet %}
-  # Underlay selection for the TAILNET outbound: control plane, DERP and
-  # WireGuard traffic, dialed through dialer-proxy (needs a core with the
-  # wildcard proxydialer fix, mihomo#3142). The *-ts nodes already
-  # use TAILNET, so including them here would create a loop.
+  # Adding a *-ts node here creates a loop because it dials through TAILNET.
   - name: ts-underlay
     type: select
     proxies:
@@ -205,7 +182,7 @@ proxy-groups:
       - {{ node | to_json }}
 {% endfor %}
 {% endif %}
-{% for group, default_group in [('bochk', 'cn'), ('米游社', 'proxy')] %}
+{% for group, default_group in [('bochk', 'DIRECT'), ('米游社', 'proxy')] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -214,9 +191,9 @@ proxy-groups:
 {% endfor %}
 {% endfor %}
 
-{% set openai_asns = [401518, 401864] %}{# OpenAI #}
-{% set anthropic_asns = [399358] %}{# Anthropic #}
-{% set xai_asns = [400297] %}{# xAI #}
+{% set openai_asns = [401518, 401864] %}
+{% set anthropic_asns = [399358] %}
+{% set xai_asns = [400297] %}
 {% set proxy_ai_asns = proxy_ai_asns | default(openai_asns + anthropic_asns + xai_asns) %}
 
 rule-providers:
@@ -230,15 +207,10 @@ rule-providers:
 
 rules:
 {% if clash_tailnet %}
-  # Tailnet destinations must precede GEOSITE/GEOIP private, which would
-  # otherwise send 100.64.0.0/10 traffic to DIRECT.
+  # Keep these above the private rules, which would send 100.64.0.0/10 to DIRECT.
   - DOMAIN-SUFFIX,{{ clash_tailnet_domain }},TAILNET
   - IP-CIDR,100.64.0.0/10,TAILNET,no-resolve
   - IP-CIDR,100.100.100.100/32,TAILNET,no-resolve
-{% else %}
-  # Plain flavor: the tailnet range falls through to the private rules
-  # below and goes DIRECT, which is right for clients with native
-  # tailscale and harmless for clients without one.
 {% endif %}
   - GEOSITE,private,DIRECT
   - GEOIP,private,DIRECT,no-resolve
@@ -262,37 +234,27 @@ rules:
   - DOMAIN-SUFFIX,generativelanguage.googleapis.com,ai
   - DOMAIN-KEYWORD,openrouter,ai
   - DOMAIN-KEYWORD,groq,ai
-  # Grok / xAI (the groq keyword above is Groq Inc, not grok)
   - DOMAIN-SUFFIX,x.ai,ai
   - DOMAIN-SUFFIX,grok.com,ai
   - DOMAIN-SUFFIX,grok.x.com,ai
   - DOMAIN-SUFFIX,grokipedia.com,ai
-  # OpenAI companion domains the openai/chatgpt keywords miss
   - DOMAIN-SUFFIX,oaistatic.com,ai
   - DOMAIN-SUFFIX,oaiusercontent.com,ai
   - DOMAIN-SUFFIX,oaistatsig.com,ai
   - DOMAIN-SUFFIX,chat.com,ai
   - DOMAIN-SUFFIX,sora.com,ai
   - DOMAIN-SUFFIX,livekit.cloud,ai
-  # Anthropic additions the claude/anthropic keywords miss
   - DOMAIN-SUFFIX,clau.de,ai
   - DOMAIN-SUFFIX,servd-anthropic-website.b-cdn.net,ai
-  # Third-party experiment/fraud/captcha services the AI web apps load;
-  # they must share the ai egress, not leak a direct-connection IP
-  # (the netcheck.wenbo.io consistency checks probe exactly these).
+  # Third-party checks must share the page's egress IP to avoid exposing the client IP.
   - DOMAIN-SUFFIX,statsig.com,ai
   - DOMAIN-SUFFIX,statsigcdn.com,ai
   - DOMAIN-SUFFIX,statsigapi.net,ai
   - DOMAIN-SUFFIX,featuregates.org,ai
   - DOMAIN-SUFFIX,sift.com,ai
   - DOMAIN-SUFFIX,hcaptcha.com,ai
-  # Cloudflare Turnstile/managed-challenge assets. A challenge solved from
-  # a different IP than the challenged page escalates to a hard block, so
-  # this must ride the ai egress with the AI sites (platform.openai.com
-  # login stayed on the block page until it did).
+  # Cloudflare can block the page if its challenge uses a different egress IP.
   - DOMAIN-SUFFIX,challenges.cloudflare.com,ai
-  # Google AI past the gemini keyword: NotebookLM, Jules, Labs, AI Studio
-  # backends, Gemini Code Assist
   - DOMAIN-SUFFIX,ai.google.dev,ai
   - DOMAIN-SUFFIX,generativeai.google,ai
   - DOMAIN-SUFFIX,makersuite.google.com,ai
@@ -313,16 +275,16 @@ rules:
   - DOMAIN-SUFFIX,aida.googleapis.com,ai
   - DOMAIN-SUFFIX,antigravity.googleapis.com,ai
   - DOMAIN-SUFFIX,antigravity-pa.googleapis.com,ai
-  # aiplatform/storage.googleapis.com stay out until Vertex AI or Gemini
-  # API file uploads are actually used; they are global Google buckets.
+  # Add the shared aiplatform.googleapis.com and storage.googleapis.com endpoints only
+  # if Vertex AI or Gemini uploads require them.
 
 {{ lookup('ansible.builtin.file', 'secrets/clash_rules_extend.yaml').split('\n')[1:] | join('\n') }}
 
-  - GEOSITE,cn,cn
+  - GEOSITE,cn,DIRECT
 
 {% for proxy_ai_asn in proxy_ai_asns %}
   - IP-ASN,{{ proxy_ai_asn }},ai
 {% endfor %}
 
-  - GEOIP,CN,cn
+  - GEOIP,CN,DIRECT
   - MATCH,DIRECT
