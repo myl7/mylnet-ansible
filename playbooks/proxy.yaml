@@ -254,10 +254,21 @@
   tags: [proxy-sub]
 
   pre_tasks:
-    - name: Default proxy_vless_credentials
+    - name: Default optional proxy config
       ansible.builtin.set_fact:
-        proxy_vless_credentials: {}
-      when: proxy_vless_credentials is undefined
+        proxy_vless_credentials: "{{ proxy_vless_credentials | default({}) }}"
+        tailnet_socks: "{{ tailnet_socks | default({}) }}"
+      when: proxy_vless_credentials is undefined or tailnet_socks is undefined
+
+    - name: Check tailnet_socks
+      ansible.builtin.assert:
+        that:
+          - item.value.host is defined
+          - item.value.port is defined
+          - item.value.udp is defined
+        fail_msg: "Set host, port and udp for tailnet_socks.{{ item.key }} in inventories/host_vars/sg1.yaml"
+        quiet: true
+      loop: "{{ tailnet_socks | dict2items }}"
 
     - name: Check proxy_ai_hostname and proxy_proxy_hostname
       ansible.builtin.assert:

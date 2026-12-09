@@ -142,6 +142,15 @@ proxies:
       enabled: false
 {% endfor %}
 
+{% for name, socks in tailnet_socks | dictsort %}
+  - name: {{ (name ~ '-ts') | to_json }}
+    type: socks5
+    server: {{ socks.host | to_json }}
+    port: {{ socks.port }}
+    udp: {{ socks.udp | to_json }}
+    dialer-proxy: TAILNET
+
+{% endfor %}
   - name: TAILNET
     type: tailscale
     hostname: {{ clash_tailscale_hostname | to_json }}
@@ -160,11 +169,12 @@ proxies:
 {% set public_egress = ['DIRECT'] + proxy_hostnames %}
 {% set egress = public_egress %}
 {% if clash_tailnet %}
-{% set egress = public_egress + (proxy_hostnames | map('regex_replace', '$', '-ts') | list) %}
+{% set egress = public_egress + (proxy_hostnames | map('regex_replace', '$', '-ts') | list) + (tailnet_socks | dictsort | map('first') | map('regex_replace', '$', '-ts') | list) %}
 {% endif %}
-{% set app_egress = ['DIRECT', 'default', 'proxy', 'ai'] %}
+{% set proxy_hk_egress = 'host-ts' if 'host-ts' in egress else 'DIRECT' %}
+{% set app_egress = ['DIRECT', 'default', 'proxy', 'ai', 'cn', 'hk'] %}
 proxy-groups:
-{% for group, default_node in [('default', 'DIRECT'), ('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname)] %}
+{% for group, default_node in [('default', 'DIRECT'), ('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname), ('cn', 'DIRECT'), ('hk', proxy_hk_egress)] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -182,7 +192,7 @@ proxy-groups:
       - {{ node | to_json }}
 {% endfor %}
 {% endif %}
-{% for group, default_group in [('bochk', 'DIRECT'), ('米游社', 'proxy')] %}
+{% for group, default_group in [('bochk', 'DIRECT'), ('米游社', 'proxy'), ('UU 远程', 'hk')] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -215,6 +225,14 @@ rules:
   - GEOSITE,private,DIRECT
   - GEOIP,private,DIRECT,no-resolve
   - DOMAIN-SUFFIX,ts.net,DIRECT
+
+  - 'PROCESS-PATH-REGEX,/UURemote\.app/Contents/,UU 远程'
+  - PROCESS-NAME,com.netease.uuremote,UU 远程
+  - DOMAIN-SUFFIX,uuyc.163.com,UU 远程
+  - DOMAIN-SUFFIX,nrd.nie.163.com,UU 远程
+  - DOMAIN,uuyc.webapp.163.com,UU 远程
+  - DOMAIN,uuyc-aide-customer.webapp.163.com,UU 远程
+  - DOMAIN,uuyc-res.fp.ps.netease.com,UU 远程
 
   - DOMAIN-SUFFIX,bochk.com,bochk
   - DOMAIN-SUFFIX,miyoushe.com,米游社
@@ -280,11 +298,11 @@ rules:
 
 {{ lookup('ansible.builtin.file', 'secrets/clash_rules_extend.yaml').split('\n')[1:] | join('\n') }}
 
-  - GEOSITE,cn,DIRECT
+  - GEOSITE,cn,cn
 
 {% for proxy_ai_asn in proxy_ai_asns %}
   - IP-ASN,{{ proxy_ai_asn }},ai
 {% endfor %}
 
-  - GEOIP,CN,DIRECT
+  - GEOIP,CN,cn
   - MATCH,DIRECT

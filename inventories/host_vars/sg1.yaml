@@ -40,8 +40,20 @@ cliproxy_key: /etc/nginx/tls/cloudflare/myl.moe.key
 cityu_print_domain: cityu-print.myl.moe
 cityu_print_cert: /etc/nginx/tls/cloudflare/myl.moe.pem
 cityu_print_key: /etc/nginx/tls/cloudflare/myl.moe.key
-cityu_print_socks_host: 100.69.54.3
-cityu_print_socks_port: 10800
+# Tailnet SOCKS5 egresses, published as <name>-ts nodes in the Tailnet
+# subscription. udp says whether the egress can forward UDP to the internet.
+# cu runs gost; host serves a Clash Party listener whose traffic skips its rules.
+tailnet_socks:
+  cu:
+    host: 100.69.54.3
+    port: 10800
+    udp: false
+  host:
+    host: 100.82.157.3
+    port: 10810
+    udp: true
+cityu_print_socks_host: "{{ tailnet_socks.cu.host }}"
+cityu_print_socks_port: "{{ tailnet_socks.cu.port }}"
 cityu_print_server: 144.214.36.203
 cityu_print_queue: g7352
 cityu_print_queues:
@@ -73,7 +85,7 @@ cityu_gpu_cert: /etc/nginx/tls/cloudflare/myl.moe.pem
 cityu_gpu_key: /etc/nginx/tls/cloudflare/myl.moe.key
 # The exporter endpoints on the cityu machines, as literal tailnet addresses.
 # Mylnet and CityU are separate admin domains; this stays a literal endpoint
-# the same way cityu_print_socks_host does, never a hostvars cross-reference.
+# like tailnet_socks.cu.host, without a hostvars cross-reference.
 cityu_gpu_exporters:
   cs11369a: 100.104.99.124
   cs659b: 100.67.212.32

@@ -1,7 +1,7 @@
 """Render the Clash subscription template and assert both flavors.
 
 The template is rendered with plain Jinja2 instead of Ansible's templar: the
-Ansible-specific ``to_json``, ``regex_replace``, and ``move_first`` filters and
+Ansible-specific ``to_json`` and ``regex_replace`` filters and
 ``lookup('ansible.builtin.file', ...)`` call are stubbed with matching
 behavior, so the test runs without inventories or secrets. ``clash_tailnet``
 selects the flavor the same way the playbook's two render tasks do.
@@ -16,6 +16,8 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from plugins.filter.proxy import move_first
+
 TEMPLATE_PATH = Path(__file__).resolve().parents[1] / "playbooks" / "templates" / "proxy" / "clash.yaml.j2"
 
 PROXY_HOSTNAMES = ["bwh", "jp1", "sg1"]
@@ -26,6 +28,13 @@ PROXY_VLESS_CREDENTIALS = {
     host: {"uuid": f"uuid-{host}", "reality_public_key": f"pub-{host}", "reality_short_id": f"sid-{host}"}
     for host in PROXY_HOSTNAMES
 }
+TAILNET_SOCKS = {
+    "cu": {"host": "100.64.0.14", "port": 10800, "udp": False},
+    "host": {"host": "100.64.0.15", "port": 10810, "udp": True},
+}
+PUBLIC_EGRESS = ["DIRECT", "bwh", "jp1", "sg1"]
+TAILNET_EGRESS = [*PUBLIC_EGRESS, "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]
+APP_EGRESS = ["DIRECT", "default", "proxy", "ai", "cn", "hk"]
 TAILNET_DOMAIN = "tailnet-d39d.ts.net"
 TAILNET_HOSTNAME = "vs30-mihomo"
 
@@ -46,7 +55,7 @@ def render_config(**extra_vars: Any) -> dict[str, Any]:
     )
     env.filters["to_json"] = lambda value: json.dumps(value)
     env.filters["regex_replace"] = lambda value, pattern, replacement: re.sub(pattern, replacement, value)
-    env.filters["move_first"] = lambda items, value: [value] + [item for item in items if item != value]
+    env.filters["move_first"] = move_first
     env.globals["lookup"] = lambda plugin, path: EXTEND_RULES
 
     variables: dict[str, Any] = {
@@ -55,6 +64,7 @@ def render_config(**extra_vars: Any) -> dict[str, Any]:
         "proxy_ports": PROXY_PORTS,
         "proxy_tailnet_ips": PROXY_TAILNET_IPS,
         "proxy_vless_credentials": PROXY_VLESS_CREDENTIALS,
+        "tailnet_socks": TAILNET_SOCKS,
         "proxy_ai_hostname": "jp1",
         "proxy_proxy_hostname": "jp1",
         "proxy_reality_server_name": "panel.myl.moe",
@@ -79,7 +89,7 @@ class TailscaleOutboundTest(unittest.TestCase):
             {p["name"] for p in self.config["proxies"]},
             set(PROXY_HOSTNAMES)
             | {f"{host}-ts" for host in PROXY_HOSTNAMES}
-            | {"TAILNET"},
+            | {"cu-ts", "host-ts", "TAILNET"},
         )
 
     def test_vless_proxies_unchanged(self):
@@ -106,10 +116,25 @@ class TailscaleOutboundTest(unittest.TestCase):
                 },
             )
             self.assertEqual(proxy["dialer-proxy"], "TAILNET")
-            # The public variants stay on the public address with no dialer.
+        for host in PROXY_HOSTNAMES:
             public = by_name[host]
             self.assertEqual(public["server"], PROXY_HOSTS[host])
             self.assertNotIn("dialer-proxy", public)
+
+    def test_tailnet_socks_outbounds(self):
+        by_name = {proxy["name"]: proxy for proxy in self.config["proxies"]}
+        for name, socks in TAILNET_SOCKS.items():
+            self.assertEqual(
+                by_name[f"{name}-ts"],
+                {
+                    "name": f"{name}-ts",
+                    "type": "socks5",
+                    "server": socks["host"],
+                    "port": socks["port"],
+                    "udp": socks["udp"],
+                    "dialer-proxy": "TAILNET",
+                },
+            )
 
     def test_tailscale_outbound(self):
         by_name = {p["name"]: p for p in self.config["proxies"]}
@@ -129,14 +154,23 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertEqual(
             [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
             [
-                ("default", ["DIRECT", "bwh", "jp1", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
-                ("proxy", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
-                ("ai", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts"]),
-                ("ts-underlay", ["DIRECT", "bwh", "jp1", "sg1"]),
-                ("bochk", ["DIRECT", "default", "proxy", "ai"]),
-                ("米游社", ["proxy", "DIRECT", "default", "ai"]),
+                ("default", TAILNET_EGRESS),
+                ("proxy", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]),
+                ("ai", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]),
+                ("cn", TAILNET_EGRESS),
+                ("hk", ["host-ts", *TAILNET_EGRESS[:-1]]),
+                ("ts-underlay", PUBLIC_EGRESS),
+                ("bochk", APP_EGRESS),
+                ("米游社", ["proxy", "DIRECT", "default", "ai", "cn", "hk"]),
+                ("UU 远程", ["hk", *APP_EGRESS[:-1]]),
             ],
         )
+
+    def test_hk_defaults_to_direct_without_host_ts(self):
+        config = render_config(tailnet_socks={"cu": TAILNET_SOCKS["cu"]})
+        self.assertNotIn("host-ts", {proxy["name"] for proxy in config["proxies"]})
+        hk = next(group for group in config["proxy-groups"] if group["name"] == "hk")
+        self.assertEqual(hk["proxies"], TAILNET_EGRESS[:-1])
 
     def test_dns(self):
         dns = self.config["dns"]
@@ -200,10 +234,10 @@ class TailscaleOutboundTest(unittest.TestCase):
         for ai_rule in ai_rules:
             self.assertLess(rules.index(ai_rule), rules.index("MATCH,DIRECT"))
         for ai_rule in domain_ai:
-            self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,DIRECT"))
+            self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,cn"))
         for ai_rule in asn_ai:
-            self.assertLess(rules.index("GEOSITE,cn,DIRECT"), rules.index(ai_rule))
-            self.assertLess(rules.index(ai_rule), rules.index("GEOIP,CN,DIRECT"))
+            self.assertLess(rules.index("GEOSITE,cn,cn"), rules.index(ai_rule))
+            self.assertLess(rules.index(ai_rule), rules.index("GEOIP,CN,cn"))
 
 
 class PlainFlavorTest(unittest.TestCase):
@@ -231,11 +265,14 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertEqual(
             [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
             [
-                ("default", ["DIRECT", "bwh", "jp1", "sg1"]),
+                ("default", PUBLIC_EGRESS),
                 ("proxy", ["jp1", "DIRECT", "bwh", "sg1"]),
                 ("ai", ["jp1", "DIRECT", "bwh", "sg1"]),
-                ("bochk", ["DIRECT", "default", "proxy", "ai"]),
-                ("米游社", ["proxy", "DIRECT", "default", "ai"]),
+                ("cn", PUBLIC_EGRESS),
+                ("hk", PUBLIC_EGRESS),
+                ("bochk", APP_EGRESS),
+                ("米游社", ["proxy", "DIRECT", "default", "ai", "cn", "hk"]),
+                ("UU 远程", ["hk", *APP_EGRESS[:-1]]),
             ],
         )
 
@@ -261,9 +298,20 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertIn("GEOSITE,private,DIRECT", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
         self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
-        self.assertIn("GEOSITE,cn,DIRECT", rules)
-        self.assertIn("GEOIP,CN,DIRECT", rules)
+        self.assertIn("GEOSITE,cn,cn", rules)
+        self.assertIn("GEOIP,CN,cn", rules)
         self.assertEqual(rules[-1], "MATCH,DIRECT")
+
+    def test_uu_rules_sit_between_private_and_cn_rules(self):
+        for config in (self.config, render_config()):
+            rules = config["rules"]
+            uu_rules = [rule for rule in rules if rule.endswith(",UU 远程")]
+            self.assertIn(r"PROCESS-PATH-REGEX,/UURemote\.app/Contents/,UU 远程", uu_rules)
+            self.assertIn("PROCESS-NAME,com.netease.uuremote,UU 远程", uu_rules)
+            self.assertIn("DOMAIN-SUFFIX,nrd.nie.163.com,UU 远程", uu_rules)
+            for rule in uu_rules:
+                self.assertGreater(rules.index(rule), rules.index("DOMAIN-SUFFIX,ts.net,DIRECT"))
+                self.assertLess(rules.index(rule), rules.index("GEOSITE,cn,cn"))
 
     def test_rules_editor_targets_exist_in_both_flavors(self):
         compose = TEMPLATE_PATH.parent.parent / "mylnet-proxy-rules" / "compose.yaml.j2"

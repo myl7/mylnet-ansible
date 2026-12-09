@@ -13,7 +13,7 @@ services:
       - MYLNET_SECRETS_DIR=/srv/mylnet/mylnet-ansible-secrets
       - MYLNET_VERIFY_URL=https://{{ proxy_sub_domain }}/{{ proxy_sub_id }}
       # Rules from the editor are shared by the plain and Tailnet subscriptions.
-      - MYLNET_TARGETS=DIRECT,REJECT,REJECT-DROP,PASS,default,proxy,ai,bochk,米游社
+      - MYLNET_TARGETS=DIRECT,REJECT,REJECT-DROP,PASS,default,proxy,ai,cn,hk,bochk,米游社,UU 远程
       # The container manages the sg1 host through its own address. Its ssh
       # known_hosts is empty, so the strict checks would block the first run.
       - ANSIBLE_SSH_ARGS=-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
