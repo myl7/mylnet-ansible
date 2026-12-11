@@ -22,7 +22,7 @@ lint-ansible:
 	find playbooks -maxdepth 1 -type f -name '*.yaml' ! -name 'secrets.yaml' -print0 | xargs -0 ansible-lint
 
 lint-mypy:
-	mypy --check-untyped-defs --python-executable $(ANSIBLE_PYTHON) $(PY_FILES)
+	mypy --check-untyped-defs --explicit-package-bases --python-executable $(ANSIBLE_PYTHON) $(PY_FILES)
 
 # Template tests import jinja2 and yaml, which the ansible venv provides but
 # the system python3 does not.
