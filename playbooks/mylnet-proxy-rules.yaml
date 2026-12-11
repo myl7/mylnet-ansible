@@ -89,6 +89,21 @@
         quiet: true
 
   tasks:
+    # The editor pulls this checkout before every apply, with a deploy key that
+    # cannot read GitHub. The repository is public, so it tracks the HTTPS URL.
+    - name: Update the mylnet-ansible checkout
+      ansible.builtin.git:
+        repo: https://github.com/myl7/mylnet-ansible.git
+        dest: /srv/mylnet/mylnet-ansible
+        version: main
+
+    # The image builds from this checkout, so deploy what is on its upstream.
+    - name: Update the mylnet-proxy-rules checkout
+      ansible.builtin.git:
+        repo: https://github.com/myl7/mylnet-proxy-rules.git
+        dest: /srv/mylnet/mylnet-proxy-rules
+        version: main
+
     - name: Create stack dir
       ansible.builtin.file:
         path: "{{ stack_dir }}"
