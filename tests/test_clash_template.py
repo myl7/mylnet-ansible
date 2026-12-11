@@ -11,7 +11,7 @@ import json
 import re
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml  # type: ignore[import-untyped]
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -34,7 +34,10 @@ TAILNET_SOCKS = {
 }
 PUBLIC_EGRESS = ["DIRECT", "bwh", "jp1", "sg1"]
 TAILNET_EGRESS = [*PUBLIC_EGRESS, "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]
-APP_EGRESS = ["DIRECT", "default", "proxy", "ai", "cn", "hk"]
+EGRESS_GROUP_DEFAULTS = {"default": "DIRECT", "proxy": "jp1", "ai": "jp1", "cn": "DIRECT"}
+APP_GROUP_DEFAULTS = {"bochk": "DIRECT", "米游社": "proxy"}
+APP_EGRESS = ["DIRECT", *EGRESS_GROUP_DEFAULTS]
+BUILTIN_TARGETS = {"DIRECT", "REJECT", "REJECT-DROP", "PASS"}
 TAILNET_DOMAIN = "tailnet-d39d.ts.net"
 TAILNET_HOSTNAME = "vs30-mihomo"
 
@@ -77,8 +80,99 @@ def render_config(**extra_vars: Any) -> dict[str, Any]:
     return yaml.safe_load(rendered)
 
 
-class TailscaleOutboundTest(unittest.TestCase):
+def rule_target(rule: str) -> str:
+    fields = rule.split(",")
+    return fields[1] if fields[0] == "MATCH" else fields[2]
+
+
+def fake_ip_filtered(name: str, patterns: list[str]) -> bool:
+    """Match like mihomo domain wildcards in blacklist mode.
+
+    https://wiki.metacubex.one/en/handbook/syntax/#domain-wildcards: ``*``
+    matches exactly one label, ``+.`` matches the suffix and the domain
+    itself, ``.`` matches the suffix only.
+    """
+    labels = name.split(".")
+    for pattern in patterns:
+        if pattern.startswith("+."):
+            suffix = pattern[2:]
+            if name == suffix or name.endswith("." + suffix):
+                return True
+        elif pattern.startswith("."):
+            if name.endswith(pattern):
+                return True
+        else:
+            parts = pattern.split(".")
+            if len(parts) == len(labels) and all(p in ("*", l) for p, l in zip(parts, labels)):
+                return True
+    return False
+
+
+# The contract is a mixin so unittest does not run it without a flavor, but
+# mypy still needs to see the TestCase assertions on it.
+if TYPE_CHECKING:
+    ContractBase = unittest.TestCase
+else:
+    ContractBase = object
+
+
+class RoutingContract(ContractBase):
+    """Behavior both flavors share, written from the intended routing."""
+
     config: dict[str, Any]
+    egress: list[str]
+
+    def groups(self) -> dict[str, list[str]]:
+        return {group["name"]: group["proxies"] for group in self.config["proxy-groups"]}
+
+    def test_unmatched_traffic_uses_default_group(self):
+        self.assertEqual(self.config["rules"][-1], "MATCH,default")
+
+    def test_every_rule_target_exists(self):
+        known = set(self.groups()) | {proxy["name"] for proxy in self.config["proxies"]} | BUILTIN_TARGETS
+        for rule in self.config["rules"]:
+            self.assertIn(rule_target(rule), known, rule)
+
+    def test_every_group_is_used_directly(self):
+        # Being listed as an option inside another group does not count: a
+        # group only routes traffic when a rule or a dialer-proxy names it.
+        used = {rule_target(rule) for rule in self.config["rules"]}
+        used |= {proxy["dialer-proxy"] for proxy in self.config["proxies"] if "dialer-proxy" in proxy}
+        self.assertEqual(set(self.groups()) - used, set())
+
+    def test_group_defaults(self):
+        groups = self.groups()
+        for name, default in {**EGRESS_GROUP_DEFAULTS, **APP_GROUP_DEFAULTS}.items():
+            self.assertEqual(groups[name][0], default, name)
+
+    def test_egress_groups_offer_every_egress(self):
+        groups = self.groups()
+        for name in EGRESS_GROUP_DEFAULTS:
+            self.assertCountEqual(groups[name], self.egress, name)
+
+    def test_app_groups_offer_egress_groups(self):
+        groups = self.groups()
+        for name in APP_GROUP_DEFAULTS:
+            self.assertCountEqual(groups[name], APP_EGRESS, name)
+
+    def test_no_uu_remote(self):
+        self.assertFalse([name for name in self.groups() if "UU" in name])
+        removed = ("uuremote", "uuyc", "nrd.nie.163.com")
+        self.assertFalse([rule for rule in self.config["rules"] if any(m in rule.lower() for m in removed)])
+
+    def test_tailnet_names_skip_fake_ip(self):
+        patterns = self.config["dns"]["fake-ip-filter"]
+        self.assertTrue(fake_ip_filtered(f"cu.{TAILNET_DOMAIN}", patterns))
+        self.assertTrue(fake_ip_filtered("localhost", patterns))
+        self.assertFalse(fake_ip_filtered("example.org", patterns))
+
+    def test_no_dead_dns_fallback_filter(self):
+        dns = self.config["dns"]
+        self.assertTrue(dns.get("fallback") or "fallback-filter" not in dns)
+
+
+class TailscaleOutboundTest(RoutingContract, unittest.TestCase):
+    egress = TAILNET_EGRESS
 
     @classmethod
     def setUpClass(cls):
@@ -150,34 +244,9 @@ class TailscaleOutboundTest(unittest.TestCase):
         by_name = {p["name"]: p for p in config["proxies"]}
         self.assertEqual(by_name["TAILNET"]["auth-key"], "tskey-auth-demo")
 
-    def test_proxy_groups(self):
-        self.assertEqual(
-            [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
-            [
-                ("default", TAILNET_EGRESS),
-                ("proxy", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]),
-                ("ai", ["jp1", "DIRECT", "bwh", "sg1", "bwh-ts", "jp1-ts", "sg1-ts", "cu-ts", "host-ts"]),
-                ("cn", TAILNET_EGRESS),
-                ("hk", ["host-ts", *TAILNET_EGRESS[:-1]]),
-                ("ts-underlay", PUBLIC_EGRESS),
-                ("bochk", APP_EGRESS),
-                ("米游社", ["proxy", "DIRECT", "default", "ai", "cn", "hk"]),
-                ("UU 远程", ["hk", *APP_EGRESS[:-1]]),
-            ],
-        )
-
-    def test_hk_defaults_to_direct_without_host_ts(self):
-        config = render_config(tailnet_socks={"cu": TAILNET_SOCKS["cu"]})
-        self.assertNotIn("host-ts", {proxy["name"] for proxy in config["proxies"]})
-        hk = next(group for group in config["proxy-groups"] if group["name"] == "hk")
-        self.assertEqual(hk["proxies"], TAILNET_EGRESS[:-1])
-
     def test_dns(self):
         dns = self.config["dns"]
         self.assertEqual(dns["nameserver-policy"], {f"+.{TAILNET_DOMAIN}": "ts://TAILNET"})
-        # The global "*" filter keeps every hostname, tailnet names included,
-        # on real IPs instead of fake IPs.
-        self.assertIn("*", dns["fake-ip-filter"])
 
     def test_sniffer(self):
         sniffer = self.config["sniffer"]
@@ -217,7 +286,6 @@ class TailscaleOutboundTest(unittest.TestCase):
         self.assertIn("GEOIP,private,DIRECT,no-resolve", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
         self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
-        self.assertEqual(rules[-1], "MATCH,DIRECT")
 
     def test_ai_rules(self):
         rules = self.config["rules"]
@@ -232,7 +300,7 @@ class TailscaleOutboundTest(unittest.TestCase):
         # sit between GEOSITE,cn and GEOIP,CN (domain match is the precise
         # signal, ASN ranges only catch leftover egress IPs).
         for ai_rule in ai_rules:
-            self.assertLess(rules.index(ai_rule), rules.index("MATCH,DIRECT"))
+            self.assertLess(rules.index(ai_rule), len(rules) - 1)
         for ai_rule in domain_ai:
             self.assertLess(rules.index(ai_rule), rules.index("GEOSITE,cn,cn"))
         for ai_rule in asn_ai:
@@ -240,12 +308,12 @@ class TailscaleOutboundTest(unittest.TestCase):
             self.assertLess(rules.index(ai_rule), rules.index("GEOIP,CN,cn"))
 
 
-class PlainFlavorTest(unittest.TestCase):
+class PlainFlavorTest(RoutingContract, unittest.TestCase):
     """clash_tailnet: false — the plain subscription for clients with native
     tailscale or none: no TAILNET outbound, no tailnet nodes, groups, DNS
     policy, or rules."""
 
-    config: dict[str, Any]
+    egress = PUBLIC_EGRESS
 
     @classmethod
     def setUpClass(cls):
@@ -261,27 +329,10 @@ class PlainFlavorTest(unittest.TestCase):
             self.assertNotIn("dialer-proxy", proxy)
         self.assertNotIn("TAILNET", [p["name"] for p in self.config["proxies"]])
 
-    def test_proxy_groups(self):
-        self.assertEqual(
-            [(group["name"], group["proxies"]) for group in self.config["proxy-groups"]],
-            [
-                ("default", PUBLIC_EGRESS),
-                ("proxy", ["jp1", "DIRECT", "bwh", "sg1"]),
-                ("ai", ["jp1", "DIRECT", "bwh", "sg1"]),
-                ("cn", PUBLIC_EGRESS),
-                ("hk", PUBLIC_EGRESS),
-                ("bochk", APP_EGRESS),
-                ("米游社", ["proxy", "DIRECT", "default", "ai", "cn", "hk"]),
-                ("UU 远程", ["hk", *APP_EGRESS[:-1]]),
-            ],
-        )
-
     def test_dns(self):
         dns = self.config["dns"]
         # No ts://TAILNET policy; real-IP resolution for tailnet names stays.
         self.assertNotIn("nameserver-policy", dns)
-        self.assertIn("*", dns["fake-ip-filter"])
-        self.assertIn("*.ts.net", dns["fake-ip-filter"])
 
     def test_sniffer(self):
         sniffer = self.config["sniffer"]
@@ -300,18 +351,6 @@ class PlainFlavorTest(unittest.TestCase):
         self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
         self.assertIn("GEOSITE,cn,cn", rules)
         self.assertIn("GEOIP,CN,cn", rules)
-        self.assertEqual(rules[-1], "MATCH,DIRECT")
-
-    def test_uu_rules_sit_between_private_and_cn_rules(self):
-        for config in (self.config, render_config()):
-            rules = config["rules"]
-            uu_rules = [rule for rule in rules if rule.endswith(",UU 远程")]
-            self.assertIn(r"PROCESS-PATH-REGEX,/UURemote\.app/Contents/,UU 远程", uu_rules)
-            self.assertIn("PROCESS-NAME,com.netease.uuremote,UU 远程", uu_rules)
-            self.assertIn("DOMAIN-SUFFIX,nrd.nie.163.com,UU 远程", uu_rules)
-            for rule in uu_rules:
-                self.assertGreater(rules.index(rule), rules.index("DOMAIN-SUFFIX,ts.net,DIRECT"))
-                self.assertLess(rules.index(rule), rules.index("GEOSITE,cn,cn"))
 
     def test_rules_editor_targets_exist_in_both_flavors(self):
         compose = TEMPLATE_PATH.parent.parent / "mylnet-proxy-rules" / "compose.yaml.j2"

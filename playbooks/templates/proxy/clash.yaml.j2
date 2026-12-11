@@ -55,7 +55,7 @@ dns:
     - time.*.com
     - ntp.*.com
     - +.market.xiaomi.com
-    - "*.ts.net"
+    - "+.ts.net"
   fake-ip-filter-mode: blacklist
   use-hosts: false
   use-system-hosts: true
@@ -76,17 +76,6 @@ dns:
   nameserver-policy:
     "+.{{ clash_tailnet_domain }}": ts://TAILNET
 {% endif %}
-  fallback: []
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
-    ipcidr:
-      - 240.0.0.0/4
-      - 0.0.0.0/32
-    domain:
-      - +.google.com
-      - +.facebook.com
-      - +.youtube.com
 
 geodata-mode: false
 geo-auto-update: true
@@ -171,10 +160,9 @@ proxies:
 {% if clash_tailnet %}
 {% set egress = public_egress + (proxy_hostnames | map('regex_replace', '$', '-ts') | list) + (tailnet_socks | dictsort | map('first') | map('regex_replace', '$', '-ts') | list) %}
 {% endif %}
-{% set proxy_hk_egress = 'host-ts' if 'host-ts' in egress else 'DIRECT' %}
-{% set app_egress = ['DIRECT', 'default', 'proxy', 'ai', 'cn', 'hk'] %}
+{% set app_egress = ['DIRECT', 'default', 'proxy', 'ai', 'cn'] %}
 proxy-groups:
-{% for group, default_node in [('default', 'DIRECT'), ('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname), ('cn', 'DIRECT'), ('hk', proxy_hk_egress)] %}
+{% for group, default_node in [('default', 'DIRECT'), ('proxy', proxy_proxy_hostname), ('ai', proxy_ai_hostname), ('cn', 'DIRECT')] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -192,7 +180,7 @@ proxy-groups:
       - {{ node | to_json }}
 {% endfor %}
 {% endif %}
-{% for group, default_group in [('bochk', 'DIRECT'), ('米游社', 'proxy'), ('UU 远程', 'hk')] %}
+{% for group, default_group in [('bochk', 'DIRECT'), ('米游社', 'proxy')] %}
   - name: {{ group }}
     type: select
     proxies:
@@ -225,14 +213,6 @@ rules:
   - GEOSITE,private,DIRECT
   - GEOIP,private,DIRECT,no-resolve
   - DOMAIN-SUFFIX,ts.net,DIRECT
-
-  - 'PROCESS-PATH-REGEX,/UURemote\.app/Contents/,UU 远程'
-  - PROCESS-NAME,com.netease.uuremote,UU 远程
-  - DOMAIN-SUFFIX,uuyc.163.com,UU 远程
-  - DOMAIN-SUFFIX,nrd.nie.163.com,UU 远程
-  - DOMAIN,uuyc.webapp.163.com,UU 远程
-  - DOMAIN,uuyc-aide-customer.webapp.163.com,UU 远程
-  - DOMAIN,uuyc-res.fp.ps.netease.com,UU 远程
 
   - DOMAIN-SUFFIX,bochk.com,bochk
   - DOMAIN-SUFFIX,miyoushe.com,米游社
@@ -305,4 +285,4 @@ rules:
 {% endfor %}
 
   - GEOIP,CN,cn
-  - MATCH,DIRECT
+  - MATCH,default

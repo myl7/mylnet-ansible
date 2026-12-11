@@ -106,8 +106,8 @@ outbound, e.g. `... --> TAILNET[domain]` or `... --> DIRECT`.
 
 | Test | Expected |
 |---|---|
-| Ordinary CN website | `DIRECT` |
-| Unmatched website | `DIRECT` |
+| Ordinary CN website | `cn`, with `DIRECT` as the default |
+| Unmatched website | `default`, with `DIRECT` as the default |
 | AI website | `ai`, with `jp1` as the default |
 | `http://100.69.54.3/` (cu by tailnet IP) | loads, outbound `TAILNET` |
 | `http://cu.tailnet-d39d.ts.net/` | loads, outbound `TAILNET` |
