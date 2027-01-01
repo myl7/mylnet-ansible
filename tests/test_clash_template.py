@@ -128,6 +128,12 @@ class RoutingContract(ContractBase):
     def test_unmatched_traffic_uses_default_group(self):
         self.assertEqual(self.config["rules"][-1], "MATCH,default")
 
+    def test_claude_downloads_use_general_ai_rule(self):
+        rules = [rule.split(",") for rule in self.config["rules"]]
+        self.assertIn(["DOMAIN-KEYWORD", "claude", "ai"], rules)
+        for domain in ("download.claude.ai", "downloads.claude.ai"):
+            self.assertFalse(any(rule[1] == domain for rule in rules), domain)
+
     def test_every_rule_target_exists(self):
         known = set(self.groups()) | {proxy["name"] for proxy in self.config["proxies"]} | BUILTIN_TARGETS
         for rule in self.config["rules"]:
@@ -285,7 +291,6 @@ class TailscaleOutboundTest(RoutingContract, unittest.TestCase):
         self.assertIn("DOMAIN,extend2.example,proxy", rules)
         self.assertIn("GEOIP,private,DIRECT,no-resolve", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
-        self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
 
     def test_ai_rules(self):
         rules = self.config["rules"]
@@ -348,7 +353,6 @@ class PlainFlavorTest(RoutingContract, unittest.TestCase):
         self.assertFalse(any("TAILNET" in rule for rule in rules))
         self.assertIn("GEOSITE,private,DIRECT", rules)
         self.assertIn("DOMAIN-SUFFIX,ts.net,DIRECT", rules)
-        self.assertIn("DOMAIN,downloads.claude.ai,DIRECT", rules)
         self.assertIn("GEOSITE,cn,cn", rules)
         self.assertIn("GEOIP,CN,cn", rules)
 
