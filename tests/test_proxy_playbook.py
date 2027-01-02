@@ -27,7 +27,9 @@ class ProxyPlaybookTests(unittest.TestCase):
         plays = yaml.safe_load((ROOT / "playbooks/proxy.yaml").read_text())
         selected = [task for play in plays for task in play.get("tasks", [])
                     if "mihomo-update" in task.get("tags", [])]
-        self.assertEqual(len(selected), 8)
+        self.assertEqual(len(selected), 9)
+        check = next(task for task in selected if task["name"] == "Check running mihomo version")
+        self.assertIn("version('1.19.36', '>=', version_type='semver')", check["ansible.builtin.assert"]["that"][0])
         for task in selected:
             self.assertNotIn("ansible.builtin.copy", task)
             self.assertNotIn("ansible.builtin.template", task)

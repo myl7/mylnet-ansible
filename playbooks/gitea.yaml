@@ -98,8 +98,8 @@
         - name: Check Gitea security fix is present
           ansible.builtin.assert:
             that:
-              - gitea_version.json.version is version('28.4.0', '>=', version_type='semver')
-            fail_msg: "The pulled Gitea image is older than the 28.4.0 security release"
+              - gitea_version.json.version is version('29.0.0', '>=', version_type='semver')
+            fail_msg: "The pulled Gitea image is older than the 29.0.0 release"
             quiet: true
 
         - name: Record running Gitea version

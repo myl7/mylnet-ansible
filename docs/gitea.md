@@ -2,7 +2,7 @@
 
 `playbooks/gitea.yaml` deploys Gitea on sg1. Keep the floating
 `docker.gitea.com/gitea` stable image: each deployment pulls it and verifies
-that the running version is at least **28.4.0**, rather than pinning an old tag.
+that the running version is at least **29.0.0**, rather than pinning an old tag.
 The health check also requires `/api/healthz` to report `pass`.
 The existing container's image is preserved with an image-ID-based rollback tag.
 An unchanged image reuses the same tag; the playbook does not stop the service

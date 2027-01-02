@@ -201,6 +201,17 @@
       changed_when: false
       when: not ansible_check_mode
 
+    - name: Check running mihomo version
+      tags: [mihomo-update]
+      ansible.builtin.assert:
+        that:
+          - >-
+            (proxy_version.stdout | regex_findall('Mihomo Meta v([0-9]+[.][0-9]+[.][0-9]+)')
+            | first | default('0.0.0')) is version('1.19.36', '>=', version_type='semver')
+        fail_msg: "The pulled mihomo image is older than 1.19.36 or the running version is missing"
+        quiet: true
+      when: not ansible_check_mode
+
     - name: Report running mihomo version
       tags: [mihomo-update]
       ansible.builtin.debug:

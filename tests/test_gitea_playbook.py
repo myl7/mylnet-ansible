@@ -30,7 +30,7 @@ class GiteaUpgradeTest(unittest.TestCase):
 
     def test_version_floor_and_no_automatic_backup_downtime(self):
         text = (ROOT / "playbooks/gitea.yaml").read_text()
-        self.assertIn("version('28.4.0', '>=', version_type='semver')", text)
+        self.assertIn("version('29.0.0', '>=', version_type='semver')", text)
         self.assertIn("/api/healthz", text)
         self.assertIn("mylnet/gitea:rollback-", text)
         self.assertNotIn("docker, stop", text)

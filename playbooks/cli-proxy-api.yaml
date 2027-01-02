@@ -183,6 +183,17 @@
         or 'Updated file logging' in cliproxy_v8_check.stdout
         or 'Updated compatible models' in cliproxy_v8_check.stdout
 
+    - name: Check running CLI Proxy API version
+      tags: cliproxy_verify
+      ansible.builtin.assert:
+        that:
+          - >-
+            (cliproxy_v8_check.stdout_lines | select('match', '^Running version: v?')
+            | first | default('Running version: 0.0.0') | regex_replace('^Running version: v?', ''))
+            is version('8.2.0', '>=', version_type='semver')
+        fail_msg: "The pulled CLI Proxy API image is older than 8.2.0 or the running version is missing"
+        quiet: true
+
     - name: Show CLI Proxy API verification
       tags: cliproxy_verify
       ansible.builtin.debug:
