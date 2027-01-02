@@ -68,6 +68,8 @@
         state: present
         remove_orphans: true
         pull: always
+        wait: true
+        wait_timeout: 180
 
     - name: Render nginx site
       become: true
@@ -86,6 +88,43 @@
         dest: /etc/nginx/sites-enabled/rsshub
         state: link
       notify: Reload nginx
+
+    - name: Apply pending container and nginx changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify the RSSHub stack
+      tags: rsshub_verify
+      when: not ansible_check_mode
+      block:
+        - name: Read running Redis version
+          community.docker.docker_compose_v2_exec:
+            project_src: "{{ stack_dir }}"
+            service: redis
+            command: redis-server --version
+          register: rsshub_redis_version
+          changed_when: false
+
+        - name: Check Redis security fixes are present
+          ansible.builtin.assert:
+            that:
+              - >-
+                (rsshub_redis_version.stdout | regex_findall('v=([0-9]+[.][0-9]+[.][0-9]+)')
+                | first | default('0.0.0')) is version('8.12.2', '>=', version_type='semver')
+            fail_msg: "The pulled Redis image is older than the 8.12.2 security release"
+            quiet: true
+
+        - name: Check RSSHub health
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ rsshub_local_port }}/healthz?key={{ rsshub_access_key | urlencode }}"
+            use_proxy: false
+          register: rsshub_health
+          until: rsshub_health.status == 200
+          retries: 12
+          delay: 5
+
+        - name: Record running Redis version
+          ansible.builtin.debug:
+            msg: "{{ rsshub_redis_version.stdout | trim }}"
 
   handlers:
     - name: Import docker handlers
