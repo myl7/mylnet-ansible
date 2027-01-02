@@ -83,6 +83,14 @@ class CompatibilityTest(unittest.TestCase):
         self.assertEqual(self.config, expected)
         self.assertEqual(len(self.patches), 1)
 
+    def test_matches_provider_model_after_alias_rename(self):
+        self.config['api-keys']['openai-compatibility'][0]['models'][0]['alias'] = 'cityu/deepseek-v4.1-flash'
+        expected = copy.deepcopy(self.config)
+        expected['api-keys']['openai-compatibility'][0]['models'][0]['is-compat'] = True
+        self.run_check('CS/DeepSeek-V4-Flash-FP8')
+        self.assertEqual(self.config, expected)
+        self.assertEqual(len(self.patches), 1)
+
     def test_is_idempotent(self):
         self.config['api-keys']['openai-compatibility'][0]['models'][0]['is-compat'] = True
         self.run_check()
