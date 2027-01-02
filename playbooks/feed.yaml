@@ -65,6 +65,49 @@
         state: present
         remove_orphans: true
         pull: always
+        wait: true
+        wait_timeout: 180
+
+    - name: Verify running Miniflux and PostgreSQL
+      when: not ansible_check_mode
+      block:
+        - name: Read running Miniflux version
+          community.docker.docker_compose_v2_exec:
+            project_src: "{{ stack_dir }}"
+            service: miniflux
+            command: /usr/bin/miniflux -version
+          register: miniflux_version
+          changed_when: false
+
+        - name: Read running PostgreSQL version
+          community.docker.docker_compose_v2_exec:
+            project_src: "{{ stack_dir }}"
+            service: db
+            command: postgres --version
+          register: miniflux_postgres_version
+          changed_when: false
+
+        - name: Check Miniflux security fixes are present
+          ansible.builtin.assert:
+            that:
+              - (miniflux_version.stdout | trim) is version('2.3.7', '>=', version_type='semver')
+            fail_msg: "The pulled Miniflux image is older than 2.3.7"
+            quiet: true
+
+        - name: Check Miniflux health
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ miniflux_local_port }}/healthcheck"
+            use_proxy: false
+          register: miniflux_health
+          until: miniflux_health.status == 200
+          retries: 12
+          delay: 5
+
+        - name: Record running feed stack versions
+          ansible.builtin.debug:
+            msg:
+              miniflux_version: "{{ miniflux_version.stdout | trim }}"
+              postgres_version: "{{ miniflux_postgres_version.stdout | trim }}"
 
     - name: Render nginx site
       become: true

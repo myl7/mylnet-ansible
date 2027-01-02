@@ -177,6 +177,24 @@
         wait: true
         wait_timeout: 120
 
+    - name: Read running Syncthing version
+      ansible.builtin.uri:
+        url: "{{ syncthing_api }}/rest/system/version"
+        headers: "{{ syncthing_api_headers }}"
+      register: syncthing_version
+      changed_when: false
+
+    - name: Check Syncthing security fix is present
+      ansible.builtin.assert:
+        that:
+          - (syncthing_version.json.version | regex_replace('^v', '')) is version('2.2.0', '>=', version_type='semver')
+        fail_msg: "The pulled Syncthing image is older than the 2.2.0 security release"
+        quiet: true
+
+    - name: Record running Syncthing version
+      ansible.builtin.debug:
+        msg: "Syncthing {{ syncthing_version.json.version }} is running"
+
     - name: Get syncthing system status
       ansible.builtin.uri:
         url: "{{ syncthing_api }}/rest/system/status"

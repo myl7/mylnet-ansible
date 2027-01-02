@@ -99,6 +99,13 @@
           retries: 12
           delay: 5
 
+        - name: Check Vaultwarden security fixes are present
+          ansible.builtin.assert:
+            that:
+              - vaultwarden_version_check.json is version('1.38.0', '>=', version_type='semver')
+            fail_msg: "The pulled Vaultwarden image is older than the 1.38.0 security release"
+            quiet: true
+
         - name: Read pulled Vaultwarden image ID
           ansible.builtin.command:
             argv:

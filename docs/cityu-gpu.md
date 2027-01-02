@@ -33,7 +33,7 @@ Blackwell)。回答两个问题:现在哪张卡空闲;不空闲的卡被谁占�
 
 ## Operations
 
-- 部署/升级:`ansible-playbook playbooks/cityu-gpu.yaml`。Grafana 因 13.3.0 的插件加载缺陷固定在仍受支持的 `grafana/grafana:13.2` 分支(见 Quirks),跟随 13.2.x 补丁,上游修复后改回 `latest`。升级前如需回滚凭据,先在 sg1 `docker image inspect --format '{{.Id}}' <image>` 记下当前 ID。
+- 部署/升级:`ansible-playbook playbooks/cityu-gpu.yaml`。Grafana 因 13.3.0 的插件加载缺陷固定在仍受支持的 `grafana/grafana:13.2` 分支(见 Quirks),跟随 13.2.x 补丁,上游修复后改回 `latest`。playbook 检查 Grafana 至少 13.2.9、Prometheus 至少 3.17.0 (2026-12 的安全修复)。升级前如需回滚凭据,先在 sg1 `docker image inspect --format '{{.Id}}' <image>` 记下当前 ID。
 - exporter 升级:pip 固定 `state: present`,升级手动执行
   `sudo /opt/nvitop-exporter/bin/pip install -U nvitop-exporter && sudo systemctl restart nvitop-exporter`。
 - 改面板:改 dashboard JSON 后 Grafana 的 file provider 每 10s 热加载,通常

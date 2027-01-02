@@ -429,6 +429,14 @@
           retries: 12
           delay: 5
 
+        - name: Check panel security fixes are present
+          ansible.builtin.assert:
+            that:
+              - cityu_gpu_grafana_health.json.version is version('13.2.9', '>=', version_type='semver')
+              - cityu_gpu_prom_build.json.data.version is version('3.17.0', '>=', version_type='semver')
+            fail_msg: "The panel images are older than the Grafana 13.2.9 or Prometheus 3.17.0 security releases"
+            quiet: true
+
         - name: Read pulled Prometheus image ID
           ansible.builtin.command:
             argv:
@@ -450,7 +458,7 @@
               - --format
               - "{{ '{{.Id}}' }}"
               - "{{ cityu_gpu_grafana_image }}"
-          register: cityu_gpu_grafana_image
+          register: cityu_gpu_grafana_pulled_image
           changed_when: false
 
         - name: Read running Prometheus image ID
@@ -497,7 +505,7 @@
           ansible.builtin.assert:
             that:
               - cityu_gpu_running_images.results[0].stdout | trim == cityu_gpu_prom_image.stdout | trim
-              - cityu_gpu_running_images.results[1].stdout | trim == cityu_gpu_grafana_image.stdout | trim
+              - cityu_gpu_running_images.results[1].stdout | trim == cityu_gpu_grafana_pulled_image.stdout | trim
             fail_msg: "A panel container is not running the pulled image"
             quiet: true
 

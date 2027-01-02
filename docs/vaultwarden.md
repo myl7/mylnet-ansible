@@ -21,6 +21,8 @@ version.txt（1.37.3）、old-image.tar、data.tar、stack.tar 与 SHA256SUMS，
 
 ## 镜像更新策略
 
+[1.38.0](https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0) 包含安全修复，playbook 会拒绝低于此版本的部署。新版客户端 2026.12.0+ 需要此服务端版本，V2 加密账户不能使用早于 2026.10.1 的客户端。
+
 按仓库偏好使用 `vaultwarden/server:latest-alpine`，避免为每次上游发布修改版本并提交仓库。更新由执行 playbook 触发；标签本身不会自动更新正在运行的容器，也没有新增自动更新服务。部署前核对实际目标版本的官方升级说明，确认数据库和代理兼容性。以下 1.37.4 的升级说明保留作为历史依据，不能代替以后版本的发布说明。
 
 ## 代理链及升级要求
